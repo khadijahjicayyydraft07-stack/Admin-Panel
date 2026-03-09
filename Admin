@@ -1,0 +1,595 @@
+-- ============================================================
+-- === IKKI_RESKY - ADMIN PANEL ==============================
+-- === AI Chat powered by Pollinations.ai ====================
+-- ============================================================
+local Players      = game:GetService("Players")
+local UIS          = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService   = game:GetService("RunService")
+local HttpService  = game:GetService("HttpService")
+local LocalPlayer  = Players.LocalPlayer
+
+-- === CLEANUP ===
+local oldGui = LocalPlayer.PlayerGui:FindFirstChild("IkkiAdminPanel")
+if oldGui then oldGui:Destroy() end
+
+-- === THEME ===
+local C = {
+	bg       = Color3.fromRGB(8,   8,   8),
+	card     = Color3.fromRGB(16,  16,  16),
+	accent   = Color3.fromRGB(180, 100, 255),
+	accentDim= Color3.fromRGB(60,  20,  100),
+	text     = Color3.fromRGB(230, 230, 230),
+	textDim  = Color3.fromRGB(100, 100, 100),
+	green    = Color3.fromRGB(0,   200, 80),
+	red      = Color3.fromRGB(180, 30,  30),
+	userBubble = Color3.fromRGB(40,  15,  80),
+	aiBubble   = Color3.fromRGB(18,  18,  28),
+}
+
+-- === STATE ===
+local panelVisible  = false
+local isMinimized   = false
+local chatHistory   = {}   -- {role="user"/"ai", text="..."}
+local isThinking    = false
+
+-- ============================================================
+-- === URL ENCODE ============================================
+-- ============================================================
+local function urlEncode(str)
+	str = tostring(str)
+	return str:gsub("[^%w%-%.%_%~ ]", function(c)
+		return string.format("%%%02X", string.byte(c))
+	end):gsub(" ", "%%20")
+end
+
+-- ============================================================
+-- === SCREENGUI =============================================
+-- ============================================================
+local sgui = Instance.new("ScreenGui", LocalPlayer.PlayerGui)
+sgui.Name = "IkkiAdminPanel"
+sgui.ResetOnSpawn = false
+sgui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+-- ============================================================
+-- === MAIN PANEL ============================================
+-- ============================================================
+local panel = Instance.new("Frame", sgui)
+panel.Size = UDim2.new(0, 460, 0, 560)
+panel.Position = UDim2.new(0.5, -230, 1.5, 0)
+panel.BackgroundColor3 = C.bg
+panel.BorderSizePixel = 0
+panel.Visible = false
+panel.ZIndex = 10
+panel.ClipsDescendants = true
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 14)
+local panelStroke = Instance.new("UIStroke", panel)
+panelStroke.Color = C.accent
+panelStroke.Thickness = 1.5
+
+-- === TOP BAR ===
+local topBar = Instance.new("Frame", panel)
+topBar.Size = UDim2.new(1, 0, 0, 42)
+topBar.BackgroundColor3 = C.accentDim
+topBar.BorderSizePixel = 0
+topBar.ZIndex = 11
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 14)
+
+local titleLbl = Instance.new("TextLabel", topBar)
+titleLbl.Size = UDim2.new(1, -100, 1, 0)
+titleLbl.Position = UDim2.new(0, 14, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "👑 Admin Panel  |  AI Chat"
+titleLbl.TextColor3 = C.accent
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 14
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.ZIndex = 12
+
+-- Status dot
+local statusDot = Instance.new("Frame", topBar)
+statusDot.Size = UDim2.new(0, 10, 0, 10)
+statusDot.Position = UDim2.new(0, 160, 0.5, -5)
+statusDot.BackgroundColor3 = C.green
+statusDot.BorderSizePixel = 0
+statusDot.ZIndex = 12
+Instance.new("UICorner", statusDot).CornerRadius = UDim.new(1, 0)
+
+local minBtn2 = Instance.new("TextButton", topBar)
+minBtn2.Size = UDim2.new(0, 32, 0, 28)
+minBtn2.Position = UDim2.new(1, -72, 0, 7)
+minBtn2.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
+minBtn2.TextColor3 = Color3.new(0, 0, 0)
+minBtn2.Text = "─"
+minBtn2.Font = Enum.Font.GothamBold
+minBtn2.TextSize = 14
+minBtn2.BorderSizePixel = 0
+minBtn2.ZIndex = 12
+Instance.new("UICorner", minBtn2).CornerRadius = UDim.new(0, 6)
+
+local closeBtn2 = Instance.new("TextButton", topBar)
+closeBtn2.Size = UDim2.new(0, 32, 0, 28)
+closeBtn2.Position = UDim2.new(1, -36, 0, 7)
+closeBtn2.BackgroundColor3 = C.red
+closeBtn2.TextColor3 = Color3.new(1, 1, 1)
+closeBtn2.Text = "✕"
+closeBtn2.Font = Enum.Font.GothamBold
+closeBtn2.TextSize = 14
+closeBtn2.BorderSizePixel = 0
+closeBtn2.ZIndex = 12
+Instance.new("UICorner", closeBtn2).CornerRadius = UDim.new(0, 6)
+
+-- === DRAG ===
+local dragging2, dragStart2, startPos2 = false, nil, nil
+topBar.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging2 = true; dragStart2 = i.Position; startPos2 = panel.Position
+	end
+end)
+topBar.InputEnded:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging2 = false end
+end)
+UIS.InputChanged:Connect(function(i)
+	if dragging2 and i.UserInputType == Enum.UserInputType.MouseMovement then
+		local d = i.Position - dragStart2
+		panel.Position = UDim2.new(
+			startPos2.X.Scale, startPos2.X.Offset + d.X,
+			startPos2.Y.Scale, startPos2.Y.Offset + d.Y
+		)
+	end
+end)
+
+-- ============================================================
+-- === GAME INFO BAR =========================================
+-- ============================================================
+local infoBar = Instance.new("Frame", panel)
+infoBar.Size = UDim2.new(1, -16, 0, 32)
+infoBar.Position = UDim2.new(0, 8, 0, 48)
+infoBar.BackgroundColor3 = C.card
+infoBar.BorderSizePixel = 0
+infoBar.ZIndex = 11
+Instance.new("UICorner", infoBar).CornerRadius = UDim.new(0, 8)
+
+local infoLbl = Instance.new("TextLabel", infoBar)
+infoLbl.Size = UDim2.new(1, -12, 1, 0)
+infoLbl.Position = UDim2.new(0, 8, 0, 0)
+infoLbl.BackgroundTransparency = 1
+infoLbl.TextColor3 = C.textDim
+infoLbl.Font = Enum.Font.Code
+infoLbl.TextSize = 10
+infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+infoLbl.ZIndex = 12
+infoLbl.Text = "🎮 Game: " .. game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+	.. "  |  👤 " .. LocalPlayer.Name
+	.. "  |  🆔 " .. LocalPlayer.UserId
+
+-- ============================================================
+-- === CHAT AREA =============================================
+-- ============================================================
+local chatBg = Instance.new("Frame", panel)
+chatBg.Size = UDim2.new(1, -16, 1, -170)
+chatBg.Position = UDim2.new(0, 8, 0, 86)
+chatBg.BackgroundColor3 = Color3.fromRGB(11, 11, 16)
+chatBg.BorderSizePixel = 0
+chatBg.ZIndex = 11
+Instance.new("UICorner", chatBg).CornerRadius = UDim.new(0, 10)
+Instance.new("UIStroke", chatBg).Color = C.accentDim
+
+local chatScroll = Instance.new("ScrollingFrame", chatBg)
+chatScroll.Size = UDim2.new(1, -4, 1, -4)
+chatScroll.Position = UDim2.new(0, 2, 0, 2)
+chatScroll.BackgroundTransparency = 1
+chatScroll.ScrollBarThickness = 3
+chatScroll.ScrollBarImageColor3 = C.accent
+chatScroll.BorderSizePixel = 0
+chatScroll.ZIndex = 12
+chatScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+
+local chatLayout = Instance.new("UIListLayout", chatScroll)
+chatLayout.Padding = UDim.new(0, 8)
+chatLayout.SortOrder = Enum.SortOrder.LayoutOrder
+chatLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local chatPad = Instance.new("UIPadding", chatScroll)
+chatPad.PaddingTop = UDim.new(0, 8)
+chatPad.PaddingBottom = UDim.new(0, 8)
+chatPad.PaddingLeft = UDim.new(0, 6)
+chatPad.PaddingRight = UDim.new(0, 6)
+
+-- ============================================================
+-- === INPUT AREA ============================================
+-- ============================================================
+local inputBg = Instance.new("Frame", panel)
+inputBg.Size = UDim2.new(1, -16, 0, 72)
+inputBg.Position = UDim2.new(0, 8, 1, -80)
+inputBg.BackgroundColor3 = C.card
+inputBg.BorderSizePixel = 0
+inputBg.ZIndex = 11
+Instance.new("UICorner", inputBg).CornerRadius = UDim.new(0, 10)
+Instance.new("UIStroke", inputBg).Color = C.accentDim
+
+local inputBox = Instance.new("TextBox", inputBg)
+inputBox.Size = UDim2.new(1, -80, 1, -16)
+inputBox.Position = UDim2.new(0, 10, 0, 8)
+inputBox.BackgroundTransparency = 1
+inputBox.TextColor3 = C.text
+inputBox.Font = Enum.Font.Gotham
+inputBox.TextSize = 13
+inputBox.PlaceholderText = "Tanya apa aja... (Enter untuk kirim)"
+inputBox.PlaceholderColor3 = C.textDim
+inputBox.TextWrapped = true
+inputBox.MultiLine = false
+inputBox.ClearTextOnFocus = false
+inputBox.ZIndex = 12
+inputBox.Text = ""
+inputBox.TextXAlignment = Enum.TextXAlignment.Left
+inputBox.TextYAlignment = Enum.TextYAlignment.Center
+
+local sendBtn = Instance.new("TextButton", inputBg)
+sendBtn.Size = UDim2.new(0, 56, 1, -16)
+sendBtn.Position = UDim2.new(1, -64, 0, 8)
+sendBtn.BackgroundColor3 = C.accentDim
+sendBtn.TextColor3 = C.accent
+sendBtn.Font = Enum.Font.GothamBold
+sendBtn.TextSize = 20
+sendBtn.Text = "➤"
+sendBtn.BorderSizePixel = 0
+sendBtn.ZIndex = 12
+Instance.new("UICorner", sendBtn).CornerRadius = UDim.new(0, 8)
+
+-- Hint bawah
+local hintLbl = Instance.new("TextLabel", panel)
+hintLbl.Size = UDim2.new(1, 0, 0, 18)
+hintLbl.Position = UDim2.new(0, 0, 1, -18)
+hintLbl.BackgroundTransparency = 1
+hintLbl.TextColor3 = C.textDim
+hintLbl.Font = Enum.Font.Code
+hintLbl.TextSize = 10
+hintLbl.Text = "Tekan T untuk buka/tutup  •  Powered by Pollinations AI"
+hintLbl.ZIndex = 11
+
+-- ============================================================
+-- === CHAT BUBBLE BUILDER ===================================
+-- ============================================================
+local msgIndex = 0
+
+local function addBubble(role, text)
+	msgIndex = msgIndex + 1
+
+	local isUser = role == "user"
+
+	local wrapper = Instance.new("Frame", chatScroll)
+	wrapper.Size = UDim2.new(1, 0, 0, 0)
+	wrapper.AutomaticSize = Enum.AutomaticSize.Y
+	wrapper.BackgroundTransparency = 1
+	wrapper.ZIndex = 13
+	wrapper.LayoutOrder = msgIndex
+
+	-- Avatar/label kecil
+	local nameLbl = Instance.new("TextLabel", wrapper)
+	nameLbl.Size = UDim2.new(1, 0, 0, 16)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.TextSize = 10
+	nameLbl.ZIndex = 14
+
+	if isUser then
+		nameLbl.Text = "👤 " .. LocalPlayer.Name
+		nameLbl.TextColor3 = C.accent
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Right
+	else
+		nameLbl.Text = "🤖 Admin AI"
+		nameLbl.TextColor3 = C.green
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	end
+
+	-- Bubble
+	local bubble = Instance.new("Frame", wrapper)
+	bubble.AutomaticSize = Enum.AutomaticSize.Y
+	bubble.BackgroundColor3 = isUser and C.userBubble or C.aiBubble
+	bubble.BorderSizePixel = 0
+	bubble.ZIndex = 13
+
+	if isUser then
+		bubble.Size = UDim2.new(0.82, 0, 0, 0)
+		bubble.Position = UDim2.new(0.18, 0, 0, 18)
+		local stroke = Instance.new("UIStroke", bubble)
+		stroke.Color = C.accentDim
+		stroke.Thickness = 1
+	else
+		bubble.Size = UDim2.new(0.88, 0, 0, 0)
+		bubble.Position = UDim2.new(0, 0, 0, 18)
+		local stroke = Instance.new("UIStroke", bubble)
+		stroke.Color = Color3.fromRGB(40, 40, 60)
+		stroke.Thickness = 1
+	end
+	Instance.new("UICorner", bubble).CornerRadius = UDim.new(0, 10)
+
+	local pad = Instance.new("UIPadding", bubble)
+	pad.PaddingTop    = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 8)
+	pad.PaddingLeft   = UDim.new(0, 10)
+	pad.PaddingRight  = UDim.new(0, 10)
+
+	local msgLbl = Instance.new("TextLabel", bubble)
+	msgLbl.Size = UDim2.new(1, 0, 0, 0)
+	msgLbl.AutomaticSize = Enum.AutomaticSize.Y
+	msgLbl.BackgroundTransparency = 1
+	msgLbl.TextColor3 = C.text
+	msgLbl.Font = Enum.Font.Gotham
+	msgLbl.TextSize = 12
+	msgLbl.TextWrapped = true
+	msgLbl.TextXAlignment = Enum.TextXAlignment.Left
+	msgLbl.TextYAlignment = Enum.TextYAlignment.Top
+	msgLbl.ZIndex = 14
+	msgLbl.Text = text
+
+	return msgLbl  -- return buat bisa di-update (thinking dots)
+end
+
+local function scrollToBottom()
+	task.wait(0.05)
+	chatScroll.CanvasPosition = Vector2.new(0, math.huge)
+end
+
+-- Pesan sambutan
+local function showWelcome()
+	addBubble("ai",
+		"Halo, " .. LocalPlayer.Name .. "! 👋\n\n"
+		.. "Gua adalah Admin AI dari Ikki_resky Hub.\n"
+		.. "Lo bisa tanya apa aja — soal game ini, cara exploit, remote events, atau hal lain.\n\n"
+		.. "Ketik pertanyaan lo di bawah dan tekan Enter! 🚀"
+	)
+	scrollToBottom()
+end
+
+-- ============================================================
+-- === BUILD SYSTEM PROMPT ===================================
+-- ============================================================
+local function buildSystemPrompt()
+	-- Kumpulin info game
+	local gameName = "Unknown"
+	local placeId  = tostring(game.PlaceId)
+	local playerCount = #Players:GetPlayers()
+	local playerNames = {}
+	for _, p in pairs(Players:GetPlayers()) do
+		table.insert(playerNames, p.Name)
+	end
+
+	pcall(function()
+		gameName = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+	end)
+
+	-- Kumpulin Remote Events
+	local remotes = {}
+	local function scanRemotes(parent, path)
+		for _, obj in pairs(parent:GetChildren()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+				table.insert(remotes, path .. "." .. obj.Name .. " [" .. obj.ClassName .. "]")
+			end
+			if #remotes < 30 then
+				pcall(function() scanRemotes(obj, path .. "." .. obj.Name) end)
+			end
+		end
+	end
+	pcall(function() scanRemotes(game:GetService("ReplicatedStorage"), "ReplicatedStorage") end)
+	pcall(function() scanRemotes(workspace, "Workspace") end)
+
+	local remotesStr = #remotes > 0 and table.concat(remotes, "\n") or "Tidak ada remote ditemukan"
+
+	return "Kamu adalah Admin AI dari Ikki_resky Hub, asisten exploit Roblox yang cerdas dan helpful. "
+		.. "Kamu tahu banyak tentang Roblox exploiting, scripting Lua, dan game mechanics. "
+		.. "Jawab dalam bahasa Indonesia yang santai dan ramah. Jangan terlalu panjang kecuali diminta detail. "
+		.. "Berikut info game saat ini:\n"
+		.. "- Nama Game: " .. gameName .. "\n"
+		.. "- Place ID: " .. placeId .. "\n"
+		.. "- Jumlah Player: " .. playerCount .. "\n"
+		.. "- Player yang ada: " .. table.concat(playerNames, ", ") .. "\n"
+		.. "- Remote Events/Functions ditemukan:\n" .. remotesStr .. "\n"
+		.. "Gunakan info ini kalau user tanya soal game ini."
+end
+
+-- ============================================================
+-- === KIRIM PESAN KE AI =====================================
+-- ============================================================
+local function sendToAI(userMessage)
+	if isThinking then return end
+	if userMessage == "" or userMessage:match("^%s*$") then return end
+
+	isThinking = true
+	sendBtn.Text = "⏳"
+	sendBtn.BackgroundColor3 = C.accentDim
+	statusDot.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+
+	-- Tambah bubble user
+	addBubble("user", userMessage)
+	table.insert(chatHistory, {role = "user", text = userMessage})
+
+	-- Bubble thinking
+	local thinkingLbl = addBubble("ai", "⏳ Lagi mikir")
+	scrollToBottom()
+
+	-- Thinking dots animasi
+	local dotCount  = 0
+	local dotThread = task.spawn(function()
+		while isThinking do
+			dotCount = (dotCount % 3) + 1
+			local dots = string.rep(".", dotCount)
+			if thinkingLbl and thinkingLbl.Parent then
+				thinkingLbl.Text = "⏳ Lagi mikir" .. dots
+			end
+			task.wait(0.4)
+		end
+	end)
+
+	-- Bangun conversation history buat context
+	local historyText = ""
+	local startIdx = math.max(1, #chatHistory - 8)  -- max 8 pesan terakhir buat context
+	for i = startIdx, #chatHistory - 1 do
+		local h = chatHistory[i]
+		if h.role == "user" then
+			historyText = historyText .. "User: " .. h.text .. "\n"
+		else
+			historyText = historyText .. "AI: " .. h.text .. "\n"
+		end
+	end
+
+	local systemPrompt = buildSystemPrompt()
+	local fullPrompt   = systemPrompt
+		.. "\n\nRiwayat percakapan:\n" .. historyText
+		.. "\nUser: " .. userMessage
+		.. "\nAI:"
+
+	-- Request ke Pollinations AI
+	task.spawn(function()
+		local response = ""
+		local ok, err = pcall(function()
+			local encoded = urlEncode(fullPrompt)
+			-- Gunakan model openai agar lebih pintar
+			local url = "https://text.pollinations.ai/" .. encoded .. "?model=openai&seed=-1"
+			response = game:HttpGet(url)
+		end)
+
+		task.cancel(dotThread)
+		isThinking = false
+		sendBtn.Text = "➤"
+		statusDot.BackgroundColor3 = C.green
+
+		if ok and response and response ~= "" then
+			-- Bersihin response
+			response = response:gsub("^%s+", ""):gsub("%s+$", "")
+			if response == "" then response = "Hmm, gua gak dapet response. Coba tanya lagi!" end
+
+			-- Update bubble thinking jadi response beneran
+			if thinkingLbl and thinkingLbl.Parent then
+				-- Typewrite effect
+				thinkingLbl.Text = ""
+				task.spawn(function()
+					local displayed = ""
+					for i = 1, #response do
+						displayed = response:sub(1, i)
+						thinkingLbl.Text = displayed
+						-- Lebih cepat buat teks panjang
+						local delay = #response > 200 and 0.008 or 0.015
+						task.wait(delay)
+					end
+				end)
+			end
+
+			table.insert(chatHistory, {role = "ai", text = response})
+		else
+			if thinkingLbl and thinkingLbl.Parent then
+				thinkingLbl.Text = "❌ Gagal konek ke AI. Cek koneksi internet!\nError: " .. tostring(err):sub(1, 80)
+			end
+		end
+
+		scrollToBottom()
+	end)
+end
+
+-- ============================================================
+-- === SEND BUTTON & ENTER KEY ===============================
+-- ============================================================
+sendBtn.MouseButton1Click:Connect(function()
+	local msg = inputBox.Text
+	inputBox.Text = ""
+	sendToAI(msg)
+end)
+
+inputBox.FocusLost:Connect(function(enter)
+	if enter then
+		local msg = inputBox.Text
+		inputBox.Text = ""
+		sendToAI(msg)
+	end
+end)
+
+-- ============================================================
+-- === CLEAR CHAT BUTTON =====================================
+-- ============================================================
+local clearBtn = Instance.new("TextButton", panel)
+clearBtn.Size = UDim2.new(0, 70, 0, 22)
+clearBtn.Position = UDim2.new(0, 10, 0, 58)
+clearBtn.BackgroundColor3 = Color3.fromRGB(40, 10, 60)
+clearBtn.TextColor3 = C.textDim
+clearBtn.Font = Enum.Font.Code
+clearBtn.TextSize = 10
+clearBtn.Text = "🗑 Clear Chat"
+clearBtn.BorderSizePixel = 0
+clearBtn.ZIndex = 12
+Instance.new("UICorner", clearBtn).CornerRadius = UDim.new(0, 5)
+
+clearBtn.MouseButton1Click:Connect(function()
+	for _, c in pairs(chatScroll:GetChildren()) do
+		if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
+	end
+	chatHistory = {}
+	msgIndex    = 0
+	showWelcome()
+end)
+
+-- ============================================================
+-- === MINIMIZE / CLOSE ======================================
+-- ============================================================
+minBtn2.MouseButton1Click:Connect(function()
+	isMinimized = not isMinimized
+	if isMinimized then
+		TweenService:Create(panel, TweenInfo.new(0.3, Enum.EasingStyle.Quad),
+			{Size = UDim2.new(0, 460, 0, 42)}):Play()
+	else
+		TweenService:Create(panel, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{Size = UDim2.new(0, 460, 0, 560)}):Play()
+	end
+end)
+
+closeBtn2.MouseButton1Click:Connect(function()
+	TweenService:Create(panel, TweenInfo.new(0.25, Enum.EasingStyle.Quad),
+		{Position = UDim2.new(0.5, -230, 1.5, 0)}):Play()
+	task.wait(0.25)
+	panel.Visible = false
+	panelVisible = false
+end)
+
+-- ============================================================
+-- === TOGGLE PANEL (KEYBIND T) ==============================
+-- ============================================================
+local opened = false
+
+local function openPanel()
+	panel.Visible = true
+	panel.Position = UDim2.new(0.5, -230, 1.5, 0)
+	TweenService:Create(panel,
+		TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{Position = UDim2.new(0.5, -230, 0.5, -280)}
+	):Play()
+	panelVisible = true
+	if not opened then
+		opened = true
+		task.wait(0.5)
+		showWelcome()
+	end
+end
+
+local function closePanel()
+	TweenService:Create(panel,
+		TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		{Position = UDim2.new(0.5, -230, 1.5, 0)}
+	):Play()
+	task.wait(0.3)
+	panel.Visible = false
+	panelVisible = false
+end
+
+UIS.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	if input.KeyCode == Enum.KeyCode.T then
+		if panelVisible then
+			closePanel()
+		else
+			openPanel()
+		end
+	end
+end)
+
+print("✔ Admin Panel loaded! Tekan T untuk buka.")
